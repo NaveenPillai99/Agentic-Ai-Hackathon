@@ -163,6 +163,28 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export async function loginApi(email: string, password: string): Promise<{ token: string; user: any }> {
+  return await request<{ token: string; user: any }>('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function registerApi(data: {
+  email: string;
+  password: string;
+  name: string;
+  role: 'hospital' | 'patient' | 'insurer';
+  organization?: string;
+  idNumber?: string;
+  title?: string;
+}): Promise<{ token: string; user: any }> {
+  return await request<{ token: string; user: any }>('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
 export async function getCase(caseId: string): Promise<CaseData> {
   try {
     return await request<CaseData>(`/api/cases/${encodeURIComponent(caseId)}`);

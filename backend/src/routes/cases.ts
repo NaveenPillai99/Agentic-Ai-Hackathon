@@ -42,8 +42,8 @@ const decisionSchema = z.discriminatedUnion('action', [
 casesRouter.get(
   '/',
   optionalToken,
-  asyncHandler(async (_req, res) => {
-    res.json(store.listCases());
+  asyncHandler(async (req: AuthenticatedRequest, res) => {
+    res.json(store.listCases(req.user));
   })
 );
 

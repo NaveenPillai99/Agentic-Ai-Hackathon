@@ -12,13 +12,18 @@ function LoginAndOverviewContent() {
   const searchParams = useSearchParams();
   const initialRole = (searchParams.get('role') as Exclude<UserRole, 'guest'>) || 'hospital';
 
-  const { loginAsRole, loginCustom, user } = useAuth();
+  const { loginAsRole, loginWithPassword, registerUser, user } = useAuth();
   const { setCaseId } = useCase();
   const [selectedRole, setSelectedRole] = useState<Exclude<UserRole, 'guest'>>(initialRole);
 
-  // Custom Form State
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [organization, setOrganization] = useState('');
   const [idNumber, setIdNumber] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
 
   function handleDemoLogin(role: Exclude<UserRole, 'guest'>, caseIdToLoad?: string) {
     if (caseIdToLoad) setCaseId(caseIdToLoad);
@@ -26,19 +31,38 @@ function LoginAndOverviewContent() {
     router.push(`/${role}`);
   }
 
-  function handleCustomLogin(e: React.FormEvent) {
+  async function handleRealAuth(e: React.FormEvent) {
     e.preventDefault();
-    const fallbackMock = MOCK_USERS[selectedRole];
-    loginCustom({
-      id: `custom-${Date.now()}`,
-      name: name.trim() || fallbackMock.name,
-      role: selectedRole,
-      email: fallbackMock.email,
-      organization: fallbackMock.organization,
-      idNumber: idNumber.trim() || fallbackMock.idNumber,
-      title: selectedRole === 'hospital' ? 'Hospital Employee' : selectedRole === 'insurer' ? 'Claims Agent' : 'Patient',
-    });
-    router.push(`/${selectedRole}`);
+    setAuthError(null);
+    setAuthLoading(true);
+
+    try {
+      if (mode === 'login') {
+        const targetEmail = email.trim() || (selectedRole === 'hospital' ? 'hospital@sunrise.com' : selectedRole === 'insurer' ? 'insurer@starhealth.com' : 'patient@meera.com');
+        const targetPass = password || (selectedRole === 'hospital' ? 'Hospital123!' : selectedRole === 'insurer' ? 'Insurer123!' : 'Patient123!');
+        const loggedUser = await loginWithPassword(targetEmail, targetPass);
+        router.push(`/${loggedUser.role}`);
+      } else {
+        if (!email.trim() || !password || !name.trim()) {
+          setAuthError('Email, password, and full name are required for registration.');
+          setAuthLoading(false);
+          return;
+        }
+        const registered = await registerUser({
+          email: email.trim(),
+          password,
+          name: name.trim(),
+          role: selectedRole,
+          organization: organization.trim(),
+          idNumber: idNumber.trim(),
+        });
+        router.push(`/${registered.role}`);
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
+    } finally {
+      setAuthLoading(false);
+    }
   }
 
   return (
@@ -121,7 +145,34 @@ function LoginAndOverviewContent() {
           </div>
         </div>
 
-        {/* Custom Login Form Tabs */}
+        {/* Authentication Mode Toggle */}
+        <div className="flex items-center justify-between mb-3 text-xs font-bold">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => { setMode('login'); setAuthError(null); }}
+              className={`px-3 py-1.5 rounded-lg transition-all ${
+                mode === 'login' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 bg-white/40'
+              }`}
+            >
+              🔑 Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('register'); setAuthError(null); }}
+              className={`px-3 py-1.5 rounded-lg transition-all ${
+                mode === 'register' ? 'bg-slate-900 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900 bg-white/40'
+              }`}
+            >
+              📝 Register Account
+            </button>
+          </div>
+          <span className="text-[11px] text-slate-500 font-mono">
+            {mode === 'login' ? 'Protected JWT Login' : 'New Multi-Tenant User'}
+          </span>
+        </div>
+
+        {/* Custom Login Form Role Tabs */}
         <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/50 bg-white/30 backdrop-blur-md p-1 mb-4 text-xs font-bold">
           <button
             type="button"
@@ -153,41 +204,69 @@ function LoginAndOverviewContent() {
         </div>
 
         {/* Form Inputs */}
-        <form onSubmit={handleCustomLogin} className="space-y-3 rounded-xl border border-white/50 bg-white/25 backdrop-blur-md p-4">
+        <form onSubmit={handleRealAuth} className="space-y-3 rounded-xl border border-white/50 bg-white/25 backdrop-blur-md p-4">
+          {authError && (
+            <div className="rounded-lg bg-red-500/10 border border-red-400/40 p-2.5 text-xs text-red-700 font-medium">
+              ⚠ {authError}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-bold text-slate-800">Full Name</label>
+              <label className="block text-xs font-bold text-slate-800">Email Address *</label>
               <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={MOCK_USERS[selectedRole].name}
-                className="cm-field text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-bold text-slate-800">
-                {selectedRole === 'hospital'
-                  ? 'Employee ID *'
-                  : selectedRole === 'patient'
-                    ? 'Policy Number / Aadhaar *'
-                    : 'Agent License ID *'}
-              </label>
-              <input
-                type="text"
-                value={idNumber}
-                onChange={(e) => setIdNumber(e.target.value)}
-                placeholder={MOCK_USERS[selectedRole].idNumber}
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder={selectedRole === 'hospital' ? 'hospital@sunrise.com' : selectedRole === 'insurer' ? 'insurer@starhealth.com' : 'patient@meera.com'}
                 className="cm-field text-xs font-mono"
               />
             </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-800">Password *</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={mode === 'login' ? '••••••••' : 'Min 6 characters'}
+                className="cm-field text-xs font-mono"
+              />
+            </div>
+
+            {mode === 'register' && (
+              <>
+                <div>
+                  <label className="block text-xs font-bold text-slate-800">Full Name *</label>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Dr. Ananya Sen"
+                    className="cm-field text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-800">Organization / Hospital Name</label>
+                  <input
+                    type="text"
+                    value={organization}
+                    onChange={(e) => setOrganization(e.target.value)}
+                    placeholder={selectedRole === 'hospital' ? 'Apollo General' : selectedRole === 'insurer' ? 'Star Health' : 'Self'}
+                    className="cm-field text-xs"
+                  />
+                </div>
+              </>
+            )}
           </div>
 
           <button
             type="submit"
+            disabled={authLoading}
             className="cm-button cm-button-primary w-full py-2.5 text-xs font-bold mt-2"
           >
-            Sign In & Open {selectedRole === 'hospital' ? 'Hospital' : selectedRole === 'insurer' ? 'Insurer' : 'Patient'} Dashboard →
+            {authLoading ? 'Authenticating...' : mode === 'login' ? `Sign In to ${selectedRole.toUpperCase()} Portal →` : `Create ${selectedRole.toUpperCase()} Account →`}
           </button>
         </form>
       </section>

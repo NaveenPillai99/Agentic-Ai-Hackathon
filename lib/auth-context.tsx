@@ -98,6 +98,16 @@ type AuthContextValue = {
   token: string | null;
   loginAsRole: (role: Exclude<UserRole, 'guest'>) => void;
   loginCustom: (profile: UserProfile) => void;
+  loginWithPassword: (email: string, pass: string) => Promise<UserProfile>;
+  registerUser: (data: {
+    email: string;
+    password: string;
+    name: string;
+    role: 'hospital' | 'patient' | 'insurer';
+    organization?: string;
+    idNumber?: string;
+    title?: string;
+  }) => Promise<UserProfile>;
   logout: () => void;
   isAuthenticated: boolean;
   canAccessRole: (targetRole: UserRole) => boolean;
@@ -106,18 +116,9 @@ type AuthContextValue = {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  // Always start logged-out so the very first client render matches the
-  // server-rendered HTML exactly — reading localStorage here (even guarded
-  // by typeof window) causes a hydration mismatch on every page where a
-  // session is already stored, since SSR can never see it but the client's
-  // first render otherwise would.
   const [user, setUser] = useState<UserProfile | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
-  // Restore a stored session once we're safely past hydration. Deferred
-  // through a microtask (rather than calling setState synchronously at the
-  // top of the effect) per this repo's established pattern for satisfying
-  // react-hooks/set-state-in-effect.
   useEffect(() => {
     Promise.resolve().then(() => {
       try {
@@ -132,7 +133,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    if (!hydrated) return; // don't clobber storage before we've read it
+    if (!hydrated) return;
     if (user) {
       window.localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(user));
     } else {
@@ -152,6 +153,39 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(fullProfile);
   }, []);
 
+  const loginWithPassword = useCallback(async (email: string, pass: string) => {
+    const { loginApi } = await import('./api');
+    const res = await loginApi(email, pass);
+    const profile: UserProfile = {
+      ...res.user,
+      token: res.token,
+    };
+    setUser(profile);
+    return profile;
+  }, []);
+
+  const registerUser = useCallback(
+    async (data: {
+      email: string;
+      password: string;
+      name: string;
+      role: 'hospital' | 'patient' | 'insurer';
+      organization?: string;
+      idNumber?: string;
+      title?: string;
+    }) => {
+      const { registerApi } = await import('./api');
+      const res = await registerApi(data);
+      const profile: UserProfile = {
+        ...res.user,
+        token: res.token,
+      };
+      setUser(profile);
+      return profile;
+    },
+    []
+  );
+
   const logout = useCallback(() => {
     setUser(null);
   }, []);
@@ -170,11 +204,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       token: user?.token || null,
       loginAsRole,
       loginCustom,
+      loginWithPassword,
+      registerUser,
       logout,
       isAuthenticated: Boolean(user),
       canAccessRole,
     }),
-    [user, loginAsRole, loginCustom, logout, canAccessRole]
+    [user, loginAsRole, loginCustom, loginWithPassword, registerUser, logout, canAccessRole]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

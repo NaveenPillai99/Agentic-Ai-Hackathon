@@ -7,19 +7,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from '../config';
-import type { CaseData, DocumentRecord, IssueReport, TimelineEvent } from '../types';
+import type { CaseData, DocumentRecord, IssueReport, TimelineEvent, UserRole } from '../types';
+import type { TokenPayload } from '../utils/jwt';
+import { hashPassword } from '../utils/password';
+
+export interface UserRecord {
+  id: string;
+  email: string;
+  passwordHash: string;
+  name: string;
+  role: UserRole;
+  organization: string;
+  idNumber: string;
+  title: string;
+  createdAt: string;
+}
 
 type InternalCaseRecord = CaseData & {
   /** Not part of the public CaseData contract — kept server-side only. */
   patientHistory?: string;
+  createdById?: string;
 };
 
 type CasesFile = Record<string, InternalCaseRecord>;
 type DocumentsFile = Record<string, DocumentRecord[]>;
 type IssuesFile = IssueReport[];
+type UsersFile = Record<string, UserRecord>; // keyed by email
 
 export interface ICaseStore {
-  listCases(): CaseData[];
+  listCases(user?: TokenPayload): CaseData[];
   getCase(caseId: string): CaseData | undefined;
   getInternalCase(caseId: string): InternalCaseRecord | undefined;
   seedIfMissing(record: InternalCaseRecord): void;
@@ -34,11 +50,15 @@ export interface ICaseStore {
   addDocument(caseId: string, doc: DocumentRecord): DocumentRecord[];
   listIssues(caseId: string): IssueReport[];
   addIssue(issue: IssueReport): IssueReport;
+  createUser(user: Omit<UserRecord, 'id' | 'createdAt'>): UserRecord;
+  findUserByEmail(email: string): UserRecord | undefined;
+  findUserById(id: string): UserRecord | undefined;
 }
 
 const CASES_PATH = path.join(DATA_DIR, 'cases.json');
 const DOCUMENTS_PATH = path.join(DATA_DIR, 'documents.json');
 const ISSUES_PATH = path.join(DATA_DIR, 'issues.json');
+const USERS_PATH = path.join(DATA_DIR, 'users.json');
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -65,11 +85,14 @@ class Store implements ICaseStore {
   private cases: CasesFile;
   private documents: DocumentsFile;
   private issues: IssuesFile;
+  private users: UsersFile;
 
   constructor() {
     this.cases = readJson<CasesFile>(CASES_PATH, {});
     this.documents = readJson<DocumentsFile>(DOCUMENTS_PATH, {});
     this.issues = readJson<IssuesFile>(ISSUES_PATH, []);
+    this.users = readJson<UsersFile>(USERS_PATH, {});
+    this.seedDefaultUsers();
   }
 
   private persistCases() {
@@ -84,17 +107,123 @@ class Store implements ICaseStore {
     writeJson(ISSUES_PATH, this.issues);
   }
 
+  private persistUsers() {
+    writeJson(USERS_PATH, this.users);
+  }
+
+  private seedDefaultUsers() {
+    if (Object.keys(this.users).length > 0) return;
+
+    const defaultUsers: UserRecord[] = [
+      {
+        id: 'usr-hosp-101',
+        email: 'hospital@sunrise.com',
+        passwordHash: hashPassword('Hospital123!'),
+        name: 'Dr. Rajesh Sharma',
+        role: 'hospital',
+        organization: 'Sunrise General Hospital',
+        idNumber: 'EMP-HOSP-882',
+        title: 'Chief Medical Officer / Admin',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'usr-pat-202',
+        email: 'patient@meera.com',
+        passwordHash: hashPassword('Patient123!'),
+        name: 'Meera Nair',
+        role: 'patient',
+        organization: 'Self (Policyholder)',
+        idNumber: 'POL-STAR-44912',
+        title: 'Insured Patient',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'usr-ins-303',
+        email: 'insurer@starhealth.com',
+        passwordHash: hashPassword('Insurer123!'),
+        name: 'Vikram Sethi',
+        role: 'insurer',
+        organization: 'Star Health Insurance',
+        idNumber: 'AGT-LIC-9904',
+        title: 'Senior Claims Adjudicator',
+        createdAt: new Date().toISOString(),
+      },
+    ];
+
+    defaultUsers.forEach((u) => {
+      this.users[u.email.toLowerCase()] = u;
+    });
+
+    this.persistUsers();
+  }
+
   private toPublic(record: InternalCaseRecord): CaseData {
-    const { patientHistory: _patientHistory, ...publicCase } = record;
+    const { patientHistory: _patientHistory, createdById: _createdById, ...publicCase } = record;
     return publicCase;
+  }
+
+  // --- Users ---
+
+  findUserByEmail(email: string): UserRecord | undefined {
+    return this.users[email.trim().toLowerCase()];
+  }
+
+  findUserById(id: string): UserRecord | undefined {
+    return Object.values(this.users).find((u) => u.id === id);
+  }
+
+  createUser(input: Omit<UserRecord, 'id' | 'createdAt'>): UserRecord {
+    const emailKey = input.email.trim().toLowerCase();
+    if (this.users[emailKey]) {
+      throw new Error(`User with email "${input.email}" already exists.`);
+    }
+
+    const record: UserRecord = {
+      ...input,
+      id: `usr-${input.role.slice(0, 4)}-${Date.now()}`,
+      email: emailKey,
+      createdAt: new Date().toISOString(),
+    };
+
+    this.users[emailKey] = record;
+    this.persistUsers();
+    return record;
   }
 
   // --- Cases ---
 
-  listCases(): CaseData[] {
-    return Object.values(this.cases)
-      .map((c) => this.toPublic(c))
-      .sort((a, b) => (a.submittedAt < b.submittedAt ? 1 : -1));
+  listCases(user?: TokenPayload): CaseData[] {
+    const all = Object.values(this.cases).map((c) => this.toPublic(c));
+
+    if (!user || user.role === 'guest') {
+      return all.sort((a, b) => (a.submittedAt < b.submittedAt ? 1 : -1));
+    }
+
+    // Role-Scoped Tenant Data Scoping & Filtering
+    const filtered = all.filter((c) => {
+      if (user.role === 'hospital') {
+        const userOrg = (user.organization || '').toLowerCase();
+        return (
+          c.hospitalName.toLowerCase().includes(userOrg) ||
+          userOrg.includes(c.hospitalName.toLowerCase()) ||
+          c.caseId === 'clean-case'
+        );
+      }
+      if (user.role === 'insurer') {
+        return true; // Insurer adjudicators see all submitted provider claims
+      }
+      if (user.role === 'patient') {
+        const userName = (user.name || '').toLowerCase();
+        return (
+          c.patientName.toLowerCase() === userName ||
+          c.caseId === 'clean-case' ||
+          c.caseId === 'gotcha-case'
+        );
+      }
+      return true;
+    });
+
+    return filtered.sort((a, b) => (a.submittedAt < b.submittedAt ? 1 : -1));
   }
 
   getCase(caseId: string): CaseData | undefined {
