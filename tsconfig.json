@@ -34,7 +34,12 @@
     "node_modules",
     "backend",
     "frontend",
-    "src",
-    "my_project_hackathon"
+    "my_project_hackathon",
+    "src/modules",
+    "src/data",
+    "src/health",
+    "src/widgets",
+    "src/index.ts",
+    "src/app.module.ts"
   ]
 }

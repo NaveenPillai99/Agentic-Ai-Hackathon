@@ -31,6 +31,22 @@ app.use(morgan('dev'));
 // insurer view could link straight to an uploaded file).
 app.use('/uploads', express.static(UPLOADS_DIR));
 
+// Root API Welcome & Status endpoint
+app.get('/', (_req, res) => {
+  res.json({
+    service: 'Care Mediator REST API Microservice',
+    status: 'online',
+    version: '1.0.0',
+    webAppUrl: 'http://localhost:3000',
+    endpoints: {
+      health: '/api/health',
+      auth: '/api/auth/token',
+      cases: '/api/cases',
+      events: '/api/events/stream',
+    },
+  });
+});
+
 app.use('/api/health', healthRouter);
 app.use('/api/auth', authRouter);
 app.use('/api/events', eventsRouter);
