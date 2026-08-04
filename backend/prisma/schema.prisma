@@ -1,0 +1,106 @@
+// Care Mediator — Prisma PostgreSQL Database Schema
+// Production-ready data models for enterprise healthcare mediation
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum Role {
+  HOSPITAL
+  PATIENT
+  INSURER
+  GUEST
+}
+
+enum ClaimStatus {
+  PENDING
+  APPROVED
+  PARTIAL
+  DENIED
+  MORE_INFO_REQUESTED
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String
+  role         Role
+  organization String?
+  idNumber     String?
+  title        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  submittedCases Case[]         @relation("HospitalCases")
+  DocumentRecord DocumentRecord[]
+  IssueReport    IssueReport[]
+}
+
+model Case {
+  id                String      @id @default(uuid())
+  caseId            String      @unique // e.g. clean-case, gotcha-case, CM-98213
+  patientName       String
+  hospitalName      String
+  procedure         String
+  submittedAt       DateTime    @default(now())
+  hospitalEstimate  Float
+  insurerApproved   Float       @default(0)
+  gap               Float
+  claimStatus       ClaimStatus @default(PENDING)
+  denialReason      String?
+  patientHistory    String?
+
+  objectivitySummary String?
+  coverageExplainer  Json?
+  loanOffers         Json?
+  recommendedOffer   Json?
+
+  timeline          TimelineEvent[]
+  documents         DocumentRecord[]
+  issues            IssueReport[]
+
+  createdById       String?
+  createdBy         User?        @relation("HospitalCases", fields: [createdById], references: [id])
+}
+
+model TimelineEvent {
+  id        String   @id @default(uuid())
+  caseId    String
+  case      Case     @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+  timestamp DateTime @default(now())
+  actor     String   // 'hospital' | 'patient' | 'insurer' | 'system'
+  event     String
+}
+
+model DocumentRecord {
+  id           String   @id @default(uuid())
+  caseId       String
+  case         Case     @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+  documentId   String   // 'discharge-summary' | 'id-proof' | 'policy-document' | 'itemized-bill'
+  originalName String
+  storedPath   String
+  mimeType     String
+  sizeBytes    Int
+  uploadedAt   DateTime @default(now())
+
+  uploadedById String?
+  uploadedBy   User?    @relation(fields: [uploadedById], references: [id])
+}
+
+model IssueReport {
+  id          String   @id @default(uuid())
+  caseId      String
+  case        Case     @relation(fields: [caseId], references: [caseId], onDelete: Cascade)
+  issueType   String
+  description String
+  reportedAt  DateTime @default(now())
+  status      String   @default("open")
+
+  reportedById String?
+  reportedBy   User?   @relation(fields: [reportedById], references: [id])
+}
