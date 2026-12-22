@@ -1,18 +1,18 @@
-'use client';
+import { redirect } from 'next/navigation';
 
-import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+const VALID_ROLES = new Set(['hospital', 'patient', 'insurer']);
 
-export default function LoginPage() {
-  const router = useRouter();
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ role?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const rawRole = Array.isArray(params.role) ? params.role[0] : params.role;
 
-  useEffect(() => {
-    router.replace('/');
-  }, [router]);
+  if (rawRole && VALID_ROLES.has(rawRole)) {
+    redirect(`/?role=${encodeURIComponent(rawRole)}`);
+  }
 
-  return (
-    <div className="flex min-h-screen items-center justify-center p-6 text-center text-xs text-slate-500">
-      Redirecting to Login Portal…
-    </div>
-  );
+  redirect('/');
 }
